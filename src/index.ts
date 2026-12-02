@@ -7,7 +7,7 @@ const app = express()
 app.use(cors({ origin: process.env.CORS_ORIGIN ?? 'http://localhost:5173' }))
 app.use(express.json())
 
-// si responde la hora, la conexión a PostgreSQL funciona
+// si responde la hora, la conexión a PostgreSQL funciona correctamente
 app.get('/api/health', async (_req, res) => {
   const { rows } = await pool.query('select now() as hora')
   res.json({ status: 'ok', db: rows[0].hora })
