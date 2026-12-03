@@ -1,31 +1,57 @@
+-- MonVia · Demo 1
+-- 6 tablas: usuarios, monedas, wallets, saldos, transacciones y asientos del ledger.
+-- Los montos van en NUMERIC(38,18), nunca float: el dinero tiene que ser exacto.
+
 CREATE TABLE IF NOT EXISTS users (
-  id SERIAL PRIMARY KEY,
-  name VARCHAR(120) NOT NULL,
-  email VARCHAR(180) UNIQUE NOT NULL,
-  password_hash TEXT NOT NULL,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  name          TEXT        NOT NULL,
+  email         TEXT        NOT NULL UNIQUE,
+  password_hash TEXT        NOT NULL,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS currencies (
+  code     TEXT     PRIMARY KEY,
+  name     TEXT     NOT NULL,
+  type     TEXT     NOT NULL CHECK (type IN ('fiat', 'crypto')),
+  decimals SMALLINT NOT NULL CHECK (decimals BETWEEN 0 AND 18)
 );
 
 CREATE TABLE IF NOT EXISTS wallets (
-  id SERIAL PRIMARY KEY,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id    BIGINT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE IF NOT EXISTS wallet_balances (
-  id SERIAL PRIMARY KEY,
-  wallet_id INTEGER NOT NULL REFERENCES wallets(id) ON DELETE CASCADE,
-  currency VARCHAR(10) NOT NULL,
-  balance NUMERIC(18, 2) NOT NULL DEFAULT 0.00,
-  UNIQUE (wallet_id, currency)
+CREATE TABLE IF NOT EXISTS balances (
+  id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  wallet_id     BIGINT         NOT NULL REFERENCES wallets(id) ON DELETE CASCADE,
+  currency_code TEXT           NOT NULL REFERENCES currencies(code),
+  amount        NUMERIC(38,18) NOT NULL DEFAULT 0 CHECK (amount >= 0),
+  UNIQUE (wallet_id, currency_code)
+);
+
+CREATE TABLE IF NOT EXISTS transactions (
+  id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id         BIGINT      NOT NULL REFERENCES users(id),
+  type            TEXT        NOT NULL CHECK (type IN ('deposit', 'buy', 'sell', 'swap')),
+  status          TEXT        NOT NULL DEFAULT 'completed'
+                  CHECK (status IN ('pending', 'completed', 'failed')),
+  idempotency_key TEXT        UNIQUE,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE TABLE IF NOT EXISTS ledger_entries (
-  id SERIAL PRIMARY KEY,
-  wallet_id INTEGER NOT NULL REFERENCES wallets(id) ON DELETE CASCADE,
-  currency VARCHAR(10) NOT NULL,
-  amount NUMERIC(18, 2) NOT NULL,
-  entry_type VARCHAR(20) NOT NULL,
-  description VARCHAR(255),
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  transaction_id BIGINT         NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+  balance_id     BIGINT         NOT NULL REFERENCES balances(id),
+  currency_code  TEXT           NOT NULL REFERENCES currencies(code),
+  amount         NUMERIC(38,18) NOT NULL,
+  entry_kind     TEXT           NOT NULL DEFAULT 'principal'
+                 CHECK (entry_kind IN ('principal', 'fee')),
+  rate_applied   NUMERIC(38,18)
 );
+
+CREATE INDEX IF NOT EXISTS idx_balances_wallet    ON balances(wallet_id);
+CREATE INDEX IF NOT EXISTS idx_ledger_transaction ON ledger_entries(transaction_id);
+CREATE INDEX IF NOT EXISTS idx_transactions_user  ON transactions(user_id, created_at DESC);
