@@ -1,4 +1,5 @@
 import express, { Request, Response } from "express";
+import cors from "cors";
 import dotenv from "dotenv";
 import registerRoutes from "./routes/register.routes.js";
 import { pool } from "./db.js";
@@ -9,6 +10,7 @@ const app = express();
 const port = Number(process.env.PORT) || 3000;
 
 app.use(express.json());
+app.use(cors());
 
 app.get("/health", async (_req: Request, res: Response) => {
   try {
