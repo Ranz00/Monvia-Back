@@ -12,6 +12,11 @@ CREATE TABLE IF NOT EXISTS users (
   created_at              TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS email_verified          BOOLEAN     NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS verification_code       TEXT,
+  ADD COLUMN IF NOT EXISTS verification_expires_at TIMESTAMPTZ;
+
 CREATE TABLE IF NOT EXISTS currencies (
   code     TEXT     PRIMARY KEY,
   name     TEXT     NOT NULL,
