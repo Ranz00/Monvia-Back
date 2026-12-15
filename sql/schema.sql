@@ -1,14 +1,21 @@
--- MonVia · Demo 1
--- 6 tablas: usuarios, monedas, wallets, saldos, transacciones y asientos del ledger.
+-- MonVia · Esquema base + verificación de correo
 -- Los montos van en NUMERIC(38,18), nunca float: el dinero tiene que ser exacto.
 
 CREATE TABLE IF NOT EXISTS users (
-  id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  name          TEXT        NOT NULL,
-  email         TEXT        NOT NULL UNIQUE,
-  password_hash TEXT        NOT NULL,
-  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+  id                      BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  name                    TEXT        NOT NULL,
+  email                   TEXT        NOT NULL UNIQUE,
+  password_hash           TEXT        NOT NULL,
+  email_verified          BOOLEAN     NOT NULL DEFAULT false,
+  verification_code       TEXT,
+  verification_expires_at TIMESTAMPTZ,
+  created_at              TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS email_verified          BOOLEAN     NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS verification_code       TEXT,
+  ADD COLUMN IF NOT EXISTS verification_expires_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS currencies (
   code     TEXT     PRIMARY KEY,
