@@ -7,6 +7,7 @@ API de MonVia, una billetera multi-moneda para viajeros. Los usuarios se registr
 - Node y Express 5 con TypeScript
 - PostgreSQL con `pg`
 - JWT para las sesiones y bcryptjs para las contraseñas
+- AWS SES para el envío del código de verificación
 
 ## Requisitos
 
@@ -58,6 +59,12 @@ curl http://localhost:3000/api/health
 | `DATABASE_URL` | conexión a PostgreSQL, con usuario, clave y base |
 | `JWT_SECRET` | clave con la que se firman los tokens |
 | `PORT` | puerto del servidor, 3000 por defecto |
+| `AWS_REGION` | región de AWS SES |
+| `AWS_ACCESS_KEY_ID` | credencial de AWS para SES |
+| `AWS_SECRET_ACCESS_KEY` | clave de AWS para SES |
+| `SES_FROM_EMAIL` | remitente verificado en SES |
+
+Si faltan las variables de AWS/SES, el código de verificación no se envía por correo y solo queda en el log del servidor.
 
 ## Scripts
 
@@ -67,6 +74,7 @@ curl http://localhost:3000/api/health
 | `npm run build` | compila a `dist/` |
 | `npm start` | ejecuta la versión compilada |
 | `npm run db:init` | crea las tablas y carga las monedas |
+| `npm test` | corre los tests con Vitest |
 
 ## Endpoints
 
@@ -75,18 +83,20 @@ curl http://localhost:3000/api/health
 | GET | `/api/health` | no | estado del servicio y de la base |
 | POST | `/api/auth/register` | no | crea el usuario, su wallet y los saldos en cero |
 | POST | `/api/auth/login` | no | devuelve token y usuario |
-| GET | `/api/wallet/me` | sí | usuario con sus saldos |
-| GET | `/api/wallet/transactions` | sí | movimientos del usuario |
-| POST | `/api/wallet/deposit` | sí | ingresa fondos |
-| POST | `/api/wallet/swap` | sí | intercambia entre monedas |
+| POST | `/api/auth/verify-email` | no | verifica el correo con el código recibido |
+| POST | `/api/auth/resend-verification` | no | reenvía el código de verificación |
+| GET | `/api/me` | sí | usuario con sus saldos |
+| GET | `/api/transactions` | sí | movimientos del usuario |
+| POST | `/api/deposit` | sí | ingresa fondos |
+| POST | `/api/swap` | sí | intercambia entre monedas |
+| POST | `/api/transfers` | sí | transfiere saldo a otro usuario por correo |
 | GET | `/api/currencies` | no | monedas disponibles |
 | GET | `/api/rates` | no | cotizaciones |
 | GET | `/api/rates/:from/:to` | no | cotización entre dos monedas |
-| POST | `/api/wallet/transfer` | sí | transfiere fondos a otro usuario |
 
 Las rutas protegidas esperan el header `Authorization: Bearer <token>`. El token vence a los 7 días.
 
-Los errores vuelven como `{ "error": "mensaje" }` con 400, 401, 404, 409 o 500.
+Los errores vuelven como `{ "error": "mensaje" }` con 400, 401, 404, 409, 502 o 500.
 
 Registro de ejemplo:
 
@@ -95,6 +105,27 @@ curl -X POST http://localhost:3000/api/auth/register \
   -H "Content-Type: application/json" \
   -d '{"name":"Ana","email":"ana@ejemplo.com","password":"12345678"}'
 ```
+
+## Verificación de correo
+
+El registro envía un código de 6 dígitos al correo indicado, válido por 15 minutos. Para confirmarlo:
+
+```bash
+curl -X POST http://localhost:3000/api/auth/verify-email \
+  -H "Content-Type: application/json" \
+  -d '{"email":"ana@ejemplo.com","code":"123456"}'
+```
+
+Para pedir un código nuevo: `POST /api/auth/resend-verification` con `{ "email" }`.
+
+## Transferencias
+
+`POST /api/transfers` recibe `{ "email", "currency", "amount" }` y responde `201` con `{ "transactionId", "currency", "amount", "to" }`.
+
+- El destinatario tiene que estar registrado y no puede ser el mismo usuario.
+- Se transfiere en la misma moneda y el monto se valida con los decimales de esa moneda.
+- Si no hay saldo suficiente o los datos son inválidos responde `400`; si el correo no existe, `404`.
+
 ## Validaciones del registro
 
 | Campo | Regla |
@@ -118,7 +149,7 @@ src/
   db/          conexión y script de inicialización
   middleware/  validación del token
   routes/      auth, wallet y rates
-  services/    lógica de cotizaciones
+  services/    lógica de cotizaciones y envío de correo
   errors.ts    errores HTTP
   index.ts     arranque del servidor
 sql/
@@ -133,7 +164,7 @@ sql/
 | API | https://monvia-back.onrender.com |
 | Front | https://monvia-front.vercel.app |
 
-La API corre en Render, junto a una base PostgreSQL del mismo proveedor. `DATABASE_URL` apunta a la URL externa de esa base y necesita `?sslmode=require` al final; `JWT_SECRET` va como variable del servicio.
+La API corre en Render, junto a una base PostgreSQL del mismo proveedor. `DATABASE_URL` apunta a la URL externa de esa base y necesita `?sslmode=require&uselibpqcompat=true`; `JWT_SECRET` va como variable del servicio.
 
 ## Equipo
 
