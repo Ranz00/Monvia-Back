@@ -9,6 +9,33 @@ import { sendVerificationEmail } from '../services/email.js'
 export const authRouter = Router()
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+const NAME_REGEX = /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]{2,40}$/
+const MAX_EMAIL = 120
+const MIN_PASSWORD = 8
+const MAX_PASSWORD = 72 // bcrypt ignora lo que pasa de 72 bytes
+
+function validateName(name: string) {
+  if (!name) throw new HttpError(400, 'El nombre es obligatorio')
+  if (!NAME_REGEX.test(name)) {
+    throw new HttpError(400, 'El nombre debe tener entre 2 y 40 letras y espacios')
+  }
+}
+
+function validateEmail(email: string) {
+  if (email.length > MAX_EMAIL) throw new HttpError(400, 'El correo es demasiado largo')
+  if (!EMAIL_REGEX.test(email)) throw new HttpError(400, 'El correo no es válido')
+}
+
+function validatePassword(password: string) {
+  if (password.length < MIN_PASSWORD) {
+    throw new HttpError(400, `La contraseña debe tener al menos ${MIN_PASSWORD} caracteres`)
+  }
+  if (password.length > MAX_PASSWORD) {
+    throw new HttpError(400, `La contraseña no puede superar ${MAX_PASSWORD} caracteres`)
+  }
+}
+
 const VERIFICATION_TTL_MINUTES = 15
 
 function generateVerificationCode(): string {
@@ -26,12 +53,9 @@ authRouter.post('/register', async (req, res) => {
   const email = String(req.body?.email ?? '').trim().toLowerCase()
   const password = String(req.body?.password ?? '')
 
-  if (!name) throw new HttpError(400, 'El nombre es obligatorio')
-  if (!EMAIL_REGEX.test(email)) throw new HttpError(400, 'El correo no es válido')
-  if (password.length < 6) {
-    throw new HttpError(400, 'La contraseña debe tener al menos 6 caracteres')
-  }
-
+  validateName(name)
+  validateEmail(email)
+  validatePassword(password)
   const passwordHash = await bcrypt.hash(password, 10)
   const verificationCode = generateVerificationCode()
   const verificationExpiresAt = getExpirationDate()
@@ -162,7 +186,7 @@ authRouter.post('/verify-email', async (req, res) => {
 authRouter.post('/resend-verification', async (req, res) => {
   const email = String(req.body?.email ?? '').trim().toLowerCase()
 
-  if (!EMAIL_REGEX.test(email)) throw new HttpError(400, 'El correo no es válido')
+  validateEmail(email)
 
   const { rows } = await pool.query(
     'SELECT id, name, email, email_verified FROM users WHERE email = $1',

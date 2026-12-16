@@ -82,6 +82,7 @@ curl http://localhost:3000/api/health
 | GET | `/api/currencies` | no | monedas disponibles |
 | GET | `/api/rates` | no | cotizaciones |
 | GET | `/api/rates/:from/:to` | no | cotización entre dos monedas |
+| POST | `/api/wallet/transfer` | sí | transfiere fondos a otro usuario |
 
 Las rutas protegidas esperan el header `Authorization: Bearer <token>`. El token vence a los 7 días.
 
@@ -92,8 +93,17 @@ Registro de ejemplo:
 ```bash
 curl -X POST http://localhost:3000/api/auth/register \
   -H "Content-Type: application/json" \
-  -d '{"name":"Ana","email":"ana@ejemplo.com","password":"123456"}'
+  -d '{"name":"Ana","email":"ana@ejemplo.com","password":"12345678"}'
 ```
+## Validaciones del registro
+
+| Campo | Regla |
+| --- | --- |
+| `name` | 2 a 40 letras y espacios (admite tildes y ñ) |
+| `email` | formato válido, máximo 120 caracteres |
+| `password` | entre 8 y 72 caracteres |
+
+Si no se cumplen, la API responde `400` con `{ "error": "mensaje" }`.
 
 ## CORS
 
