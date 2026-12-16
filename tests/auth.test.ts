@@ -70,4 +70,25 @@ describe('Auth y middleware', () => {
     expect(conToken.status).toBe(200)
     expect(conToken.body.user.id).toBe(7)
   })
+
+    it('4. rechaza un nombre inválido (400)', async () => {
+    const res = await request(app)
+      .post('/api/auth/register')
+      .send({ name: 'A', email: 'a@b.com', password: 'password123' })
+    expect(res.status).toBe(400)
+  })
+
+  it('5. rechaza un correo inválido (400)', async () => {
+    const res = await request(app)
+      .post('/api/auth/register')
+      .send({ name: 'Ana', email: 'jsjsjsjsja@jejsjsj', password: 'password123' })
+    expect(res.status).toBe(400)
+  })
+
+  it('6. rechaza una contraseña corta (400)', async () => {
+    const res = await request(app)
+      .post('/api/auth/register')
+      .send({ name: 'Ana', email: 'ana@example.com', password: '1234567' })
+    expect(res.status).toBe(400)
+  })
 })
