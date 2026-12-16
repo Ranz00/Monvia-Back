@@ -35,7 +35,11 @@ function parseAmount(value: unknown, decimals: number) {
 
 // devuelve el saldo del usuario en esa moneda y lo bloquea (FOR UPDATE)
 // hasta que termine la operación, así dos requests no lo pisan
-async function lockBalance(client: PoolClient, userId: number, currency: string) {
+async function lockBalance(
+  client: PoolClient,
+  userId: number,
+  currency: string,
+) {
   // por si la moneda se agregó después de que el usuario se registró
   await client.query(
     `INSERT INTO balances (wallet_id, currency_code)
@@ -60,7 +64,10 @@ async function lockBalance(client: PoolClient, userId: number, currency: string)
 walletRouter.get('/me', requireAuth, async (_req, res) => {
   const userId = res.locals.userId
 
-  const user = await pool.query('SELECT id, name, email FROM users WHERE id = $1', [userId])
+  const user = await pool.query(
+    'SELECT id, name, email FROM users WHERE id = $1',
+    [userId],
+  )
   if (!user.rows[0]) throw new HttpError(404, 'Usuario no encontrado')
 
   // LEFT JOIN: si falta el saldo de alguna moneda, aparece en 0
@@ -89,7 +96,14 @@ walletRouter.get('/transactions', requireAuth, async (_req, res) => {
      FROM transactions t
      JOIN ledger_entries le ON le.transaction_id = t.id
      JOIN currencies c ON c.code = le.currency_code
-     WHERE t.user_id = $1
+        WHERE t.user_id = $1
+        OR EXISTS (
+          SELECT 1
+          FROM ledger_entries le2
+          JOIN balances b2 ON b2.id = le2.balance_id
+          JOIN wallets w2 ON w2.id = b2.wallet_id
+          WHERE le2.transaction_id = t.id AND w2.user_id = $1
+        )
      GROUP BY t.id
      ORDER BY t.created_at DESC, t.id DESC
      LIMIT 20`,
@@ -107,10 +121,10 @@ walletRouter.post('/deposit', requireAuth, async (req, res) => {
   const transactionId = await withTransaction(async (client) => {
     const balance = await lockBalance(client, userId, currency.code)
 
-    await client.query('UPDATE balances SET amount = amount + $1 WHERE id = $2', [
-      amount,
-      balance.id,
-    ])
+    await client.query(
+      'UPDATE balances SET amount = amount + $1 WHERE id = $2',
+      [amount, balance.id],
+    )
     const tx = await client.query(
       `INSERT INTO transactions (user_id, type) VALUES ($1, 'deposit') RETURNING id`,
       [userId],
@@ -126,13 +140,77 @@ walletRouter.post('/deposit', requireAuth, async (req, res) => {
   res.status(201).json({ transactionId, currency: currency.code, amount })
 })
 
+// POST /api/transfers  { email, currency, amount }: envía saldo a otro usuario
+walletRouter.post('/transfers', requireAuth, async (req, res) => {
+  const userId = res.locals.userId
+  const currency = await findCurrency(req.body?.currency)
+  const amount = parseAmount(req.body?.amount, currency.decimals)
+  const email = String(req.body?.email ?? '')
+    .trim()
+    .toLowerCase()
+
+  if (!email)
+    throw new HttpError(400, 'El correo del destinatario es obligatorio')
+
+  const dest = await pool.query('SELECT id FROM users WHERE email = $1', [
+    email,
+  ])
+  if (!dest.rows[0])
+    throw new HttpError(404, 'No existe una cuenta con ese correo')
+
+  const destId = Number(dest.rows[0].id)
+  if (destId === Number(userId))
+    throw new HttpError(400, 'No puedes transferirte a ti mismo')
+
+  const transactionId = await withTransaction(async (client) => {
+    // bloquea las dos cuentas en orden de id para evitar deadlocks
+    const [firstId, secondId] = [Number(userId), destId].sort((a, b) => a - b)
+    const first = await lockBalance(client, firstId, currency.code)
+    const second = await lockBalance(client, secondId, currency.code)
+    const from = Number(userId) === firstId ? first : second
+    const to = Number(userId) === firstId ? second : first
+
+    const enough = await client.query(
+      'SELECT $1::numeric >= $2::numeric AS ok',
+      [from.amount, amount],
+    )
+    if (!enough.rows[0].ok) throw new HttpError(400, 'Saldo insuficiente')
+
+    await client.query(
+      'UPDATE balances SET amount = amount - $1 WHERE id = $2',
+      [amount, from.id],
+    )
+    await client.query(
+      'UPDATE balances SET amount = amount + $1 WHERE id = $2',
+      [amount, to.id],
+    )
+
+    const tx = await client.query(
+      `INSERT INTO transactions (user_id, type) VALUES ($1, 'transfer') RETURNING id`,
+      [userId],
+    )
+    // dos asientos: sale del que envía (negativo), entra al que recibe (positivo)
+    await client.query(
+      `INSERT INTO ledger_entries (transaction_id, balance_id, currency_code, amount)
+       VALUES ($1, $2, $3, -$4::numeric), ($1, $5, $6, $4)`,
+      [tx.rows[0].id, from.id, currency.code, amount, to.id, currency.code],
+    )
+    return tx.rows[0].id
+  })
+
+  res
+    .status(201)
+    .json({ transactionId, currency: currency.code, amount, to: email })
+})
+
 // POST /api/swap  { from, to, amount }: intercambio entre monedas propias
 // ej: 500 USD -> EUR. Resta en "from" y suma el equivalente en "to".
 walletRouter.post('/swap', requireAuth, async (req, res) => {
   const userId = res.locals.userId
   const from = await findCurrency(req.body?.from)
   const to = await findCurrency(req.body?.to)
-  if (from.code === to.code) throw new HttpError(400, 'Elige dos monedas distintas')
+  if (from.code === to.code)
+    throw new HttpError(400, 'Elige dos monedas distintas')
 
   const amount = parseAmount(req.body?.amount, from.decimals)
 
@@ -142,7 +220,10 @@ walletRouter.post('/swap', requireAuth, async (req, res) => {
   try {
     rate = (await getRate(from.code, to.code)).rate
   } catch {
-    throw new HttpError(503, 'No se pudo obtener la cotización, intenta de nuevo')
+    throw new HttpError(
+      503,
+      'No se pudo obtener la cotización, intenta de nuevo',
+    )
   }
 
   const result = await withTransaction(async (client) => {
@@ -167,14 +248,14 @@ walletRouter.post('/swap', requireAuth, async (req, res) => {
       throw new HttpError(400, 'El monto es muy chico para convertirlo')
     }
 
-    await client.query('UPDATE balances SET amount = amount - $1 WHERE id = $2', [
-      amount,
-      fromBalance.id,
-    ])
-    await client.query('UPDATE balances SET amount = amount + $1 WHERE id = $2', [
-      converted,
-      toBalance.id,
-    ])
+    await client.query(
+      'UPDATE balances SET amount = amount - $1 WHERE id = $2',
+      [amount, fromBalance.id],
+    )
+    await client.query(
+      'UPDATE balances SET amount = amount + $1 WHERE id = $2',
+      [converted, toBalance.id],
+    )
 
     const tx = await client.query(
       `INSERT INTO transactions (user_id, type) VALUES ($1, 'swap') RETURNING id`,
@@ -184,7 +265,16 @@ walletRouter.post('/swap', requireAuth, async (req, res) => {
     await client.query(
       `INSERT INTO ledger_entries (transaction_id, balance_id, currency_code, amount, rate_applied)
        VALUES ($1, $2, $3, -$4::numeric, $6), ($1, $5, $7, $8, $6)`,
-      [tx.rows[0].id, fromBalance.id, from.code, amount, toBalance.id, rate, to.code, converted],
+      [
+        tx.rows[0].id,
+        fromBalance.id,
+        from.code,
+        amount,
+        toBalance.id,
+        rate,
+        to.code,
+        converted,
+      ],
     )
     return { transactionId: tx.rows[0].id, converted: String(converted) }
   })
