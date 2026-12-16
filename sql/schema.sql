@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS balances (
 CREATE TABLE IF NOT EXISTS transactions (
   id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   user_id         BIGINT      NOT NULL REFERENCES users(id),
-  type            TEXT        NOT NULL CHECK (type IN ('deposit', 'buy', 'sell', 'swap')),
+  type            TEXT        NOT NULL CHECK (type IN ('deposit', 'buy', 'sell', 'swap', 'transfer')),
   status          TEXT        NOT NULL DEFAULT 'completed'
                   CHECK (status IN ('pending', 'completed', 'failed')),
   idempotency_key TEXT        UNIQUE,
@@ -62,3 +62,8 @@ CREATE TABLE IF NOT EXISTS ledger_entries (
 CREATE INDEX IF NOT EXISTS idx_balances_wallet    ON balances(wallet_id);
 CREATE INDEX IF NOT EXISTS idx_ledger_transaction ON ledger_entries(transaction_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_user  ON transactions(user_id, created_at DESC);
+
+-- habilita el tipo 'transfer' en bases existentes (idempotente)
+ALTER TABLE transactions DROP CONSTRAINT IF EXISTS transactions_type_check;
+ALTER TABLE transactions ADD CONSTRAINT transactions_type_check
+  CHECK (type IN ('deposit', 'buy', 'sell', 'swap', 'transfer'));
