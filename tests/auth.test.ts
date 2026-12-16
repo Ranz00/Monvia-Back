@@ -38,7 +38,9 @@ describe('Auth y middleware', () => {
   it('2. rechaza el login con contraseña incorrecta (401)', async () => {
     const hash = await bcrypt.hash('correcta123', 4)
     queryMock.mockResolvedValueOnce({
-      rows: [{ id: 1, name: 'Ana', email: 'ana@example.com', password_hash: hash }],
+      rows: [
+        { id: 1, name: 'Ana', email: 'ana@example.com', password_hash: hash },
+      ],
     })
 
     const res = await request(app).post('/api/auth/login').send({
@@ -60,7 +62,9 @@ describe('Auth y middleware', () => {
         rows: [{ id: 7, name: 'Ana', email: 'ana@example.com' }],
       })
       .mockResolvedValueOnce({
-        rows: [{ currency: 'USD', name: 'US Dollar', decimals: 2, amount: '100.00' }],
+        rows: [
+          { currency: 'USD', name: 'US Dollar', decimals: 2, amount: '100.00' },
+        ],
       })
 
     const conToken = await request(app)
@@ -71,7 +75,7 @@ describe('Auth y middleware', () => {
     expect(conToken.body.user.id).toBe(7)
   })
 
-    it('4. rechaza un nombre inválido (400)', async () => {
+  it('4. rechaza un nombre inválido (400)', async () => {
     const res = await request(app)
       .post('/api/auth/register')
       .send({ name: 'A', email: 'a@b.com', password: 'password123' })
@@ -81,7 +85,11 @@ describe('Auth y middleware', () => {
   it('5. rechaza un correo inválido (400)', async () => {
     const res = await request(app)
       .post('/api/auth/register')
-      .send({ name: 'Ana', email: 'jsjsjsjsja@jejsjsj', password: 'password123' })
+      .send({
+        name: 'Ana',
+        email: 'jsjsjsjsja@jejsjsj',
+        password: 'password123',
+      })
     expect(res.status).toBe(400)
   })
 
@@ -90,5 +98,41 @@ describe('Auth y middleware', () => {
       .post('/api/auth/register')
       .send({ name: 'Ana', email: 'ana@example.com', password: '1234567' })
     expect(res.status).toBe(400)
+  })
+
+  it('7. rechaza un nombre de más de 40 letras (400)', async () => {
+    const res = await request(app)
+      .post('/api/auth/register')
+      .send({
+        name: 'a'.repeat(41),
+        email: 'ana@example.com',
+        password: 'password123',
+      })
+    expect(res.status).toBe(400)
+    expect(res.body).toEqual({
+      error: 'El nombre debe tener entre 2 y 40 letras y espacios',
+    })
+  })
+
+  it('8. rechaza un correo de más de 120 caracteres (400)', async () => {
+    const res = await request(app)
+      .post('/api/auth/register')
+      .send({
+        name: 'Ana',
+        email: `${'a'.repeat(110)}@example.com`,
+        password: 'password123',
+      })
+    expect(res.status).toBe(400)
+    expect(res.body).toEqual({ error: 'El correo es demasiado largo' })
+  })
+
+  it('9. rechaza una contraseña de más de 72 caracteres (400)', async () => {
+    const res = await request(app)
+      .post('/api/auth/register')
+      .send({ name: 'Ana', email: 'ana@example.com', password: 'a'.repeat(73) })
+    expect(res.status).toBe(400)
+    expect(res.body).toEqual({
+      error: 'La contraseña no puede superar 72 caracteres',
+    })
   })
 })
