@@ -11,6 +11,9 @@ import { HttpError } from './errors.js'
 import { authRouter } from './routes/auth.js'
 import { ratesRouter } from './routes/rates.js'
 import { walletRouter } from './routes/wallet.js'
+import { goalsRouter } from './routes/goals.js'
+import { alertsRouter } from './routes/alerts.js'
+import { exportRouter } from './routes/export.js'
 
 // Sin secreto no se pueden firmar los tokens.
 // Es mejor fallar al arrancar.
@@ -73,6 +76,9 @@ app.get('/api/health', async (_req, res) => {
 app.use('/api/auth', authRouter)
 app.use('/api', ratesRouter)
 app.use('/api', walletRouter)
+app.use('/api', goalsRouter)
+app.use('/api', alertsRouter)
+app.use('/api', exportRouter)
 
 // ==========================================
 // Ruta no encontrada
