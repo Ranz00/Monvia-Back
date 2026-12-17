@@ -9,13 +9,15 @@ CREATE TABLE IF NOT EXISTS users (
   email_verified          BOOLEAN     NOT NULL DEFAULT false,
   verification_code       TEXT,
   verification_expires_at TIMESTAMPTZ,
+  is_system               BOOLEAN     NOT NULL DEFAULT false,
   created_at              TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 ALTER TABLE users
   ADD COLUMN IF NOT EXISTS email_verified          BOOLEAN     NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS verification_code       TEXT,
-  ADD COLUMN IF NOT EXISTS verification_expires_at TIMESTAMPTZ;
+  ADD COLUMN IF NOT EXISTS verification_expires_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS is_system               BOOLEAN     NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS currencies (
   code     TEXT     PRIMARY KEY,
@@ -31,12 +33,19 @@ CREATE TABLE IF NOT EXISTS wallets (
 );
 
 CREATE TABLE IF NOT EXISTS balances (
-  id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  wallet_id     BIGINT         NOT NULL REFERENCES wallets(id) ON DELETE CASCADE,
-  currency_code TEXT           NOT NULL REFERENCES currencies(code),
-  amount        NUMERIC(38,18) NOT NULL DEFAULT 0 CHECK (amount >= 0),
+  id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  wallet_id      BIGINT         NOT NULL REFERENCES wallets(id) ON DELETE CASCADE,
+  currency_code  TEXT           NOT NULL REFERENCES currencies(code),
+  amount         NUMERIC(38,18) NOT NULL DEFAULT 0 CHECK (amount >= 0),
+  allow_negative BOOLEAN        NOT NULL DEFAULT false,
   UNIQUE (wallet_id, currency_code)
 );
+
+-- cuenta de sistema (contraparte de los depósitos): solo sus saldos pueden quedar negativos
+ALTER TABLE balances ADD COLUMN IF NOT EXISTS allow_negative BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE balances DROP CONSTRAINT IF EXISTS balances_amount_check;
+ALTER TABLE balances ADD CONSTRAINT balances_amount_check
+  CHECK (amount >= 0 OR allow_negative);
 
 CREATE TABLE IF NOT EXISTS transactions (
   id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -67,3 +76,39 @@ CREATE INDEX IF NOT EXISTS idx_transactions_user  ON transactions(user_id, creat
 ALTER TABLE transactions DROP CONSTRAINT IF EXISTS transactions_type_check;
 ALTER TABLE transactions ADD CONSTRAINT transactions_type_check
   CHECK (type IN ('deposit', 'buy', 'sell', 'swap', 'transfer'));
+
+-- fuente de la tasa aplicada en la operación (CurrencyFreaks, Frankfurter o última guardada)
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS rate_source TEXT;
+
+-- última tasa guardada de cada par: respaldo si las dos fuentes fallan
+CREATE TABLE IF NOT EXISTS exchange_rates (
+  base       TEXT           NOT NULL REFERENCES currencies(code),
+  quote      TEXT           NOT NULL REFERENCES currencies(code),
+  rate       NUMERIC(38,18) NOT NULL CHECK (rate > 0),
+  source     TEXT           NOT NULL,
+  fetched_at TIMESTAMPTZ    NOT NULL DEFAULT now(),
+  PRIMARY KEY (base, quote)
+);
+
+-- metas de ahorro: el avance se calcula con el saldo actual de la moneda
+CREATE TABLE IF NOT EXISTS savings_goals (
+  id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id       BIGINT         NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name          TEXT           NOT NULL,
+  currency_code TEXT           NOT NULL REFERENCES currencies(code),
+  target_amount NUMERIC(38,18) NOT NULL CHECK (target_amount > 0),
+  created_at    TIMESTAMPTZ    NOT NULL DEFAULT now()
+);
+
+-- alertas de tasa: se evalúan al consultar /api/alerts (no hay scheduler)
+CREATE TABLE IF NOT EXISTS rate_alerts (
+  id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id        BIGINT         NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  base           TEXT           NOT NULL REFERENCES currencies(code),
+  quote          TEXT           NOT NULL REFERENCES currencies(code),
+  direction      TEXT           NOT NULL CHECK (direction IN ('above', 'below')),
+  target_rate    NUMERIC(38,18) NOT NULL CHECK (target_rate > 0),
+  triggered_at   TIMESTAMPTZ,
+  triggered_rate NUMERIC(38,18),
+  created_at     TIMESTAMPTZ    NOT NULL DEFAULT now()
+);

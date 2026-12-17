@@ -234,7 +234,7 @@ authRouter.post('/login', async (req, res) => {
   const password = String(req.body?.password ?? '')
 
   const { rows } = await pool.query(
-    'SELECT id, name, email, email_verified, password_hash FROM users WHERE email = $1',
+    'SELECT id, name, email, email_verified, password_hash FROM users WHERE email = $1 AND NOT is_system',
     [email],
   )
   const user = rows[0]
