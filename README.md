@@ -38,7 +38,7 @@ createdb -U postgres monvia
 npm run db:init
 ```
 
-El script se puede correr más de una vez. Crea las tablas con `IF NOT EXISTS` y las monedas con `ON CONFLICT DO NOTHING`, así que no borra datos.
+El script se puede correr más de una vez. Crea las tablas con `IF NOT EXISTS`, carga las monedas con `ON CONFLICT DO NOTHING` y crea la cuenta de sistema si falta, así que no borra datos.
 
 Levantar la API:
 
@@ -87,12 +87,27 @@ Si faltan las variables de AWS/SES, el código de verificación no se envía por
 | POST | `/api/auth/resend-verification` | no | reenvía el código de verificación |
 | GET | `/api/me` | sí | usuario con sus saldos |
 | GET | `/api/transactions` | sí | movimientos del usuario |
-| POST | `/api/deposit` | sí | ingresa fondos |
-| POST | `/api/swap` | sí | intercambia entre monedas |
-| POST | `/api/transfers` | sí | transfiere saldo a otro usuario por correo |
+| POST | `/api/deposit` | sí | ingresa fondos (acepta `Idempotency-Key`) |
+| POST | `/api/swap` | sí | intercambia entre monedas (acepta `Idempotency-Key`) |
+| POST | `/api/transfers` | sí | transfiere saldo a otro usuario por correo (acepta `Idempotency-Key`) |
 | GET | `/api/currencies` | no | monedas disponibles |
-| GET | `/api/rates` | no | cotizaciones |
-| GET | `/api/rates/:from/:to` | no | cotización entre dos monedas |
+| GET | `/api/rates` | no | cotizaciones (incluye `source`: CurrencyFreaks, Frankfurter o última guardada) |
+| GET | `/api/rates/:from/:to` | no | cotización entre dos monedas (incluye `source`) |
+| GET | `/api/transactions.csv` | sí | movimientos en CSV; filtros opcionales `currency`, `type`, `from`, `to` (aaaa-mm-dd) |
+| GET | `/api/goals` | sí | metas de ahorro con lo ahorrado y el objetivo |
+| POST | `/api/goals` | sí | crea una meta (`name`, `currency`, `targetAmount`) |
+| DELETE | `/api/goals/:id` | sí | elimina una meta propia |
+| GET | `/api/alerts` | sí | alertas de tasa; evalúa las pendientes con la cotización actual |
+| POST | `/api/alerts` | sí | crea una alerta (`base`, `quote`, `direction`: `above`/`below`, `targetRate`) |
+| DELETE | `/api/alerts/:id` | sí | elimina una alerta propia |
+
+Las tasas se piden a CurrencyFreaks (Open Rates, gratuita y sin key) y, si falla, a Frankfurter. La última tasa de cada par se guarda en `exchange_rates` (caché en memoria de 60 minutos); si ambas fuentes fallan se usa la guardada (hasta 24 h en fiat y 2 h en BTC). Cada swap registra la fuente aplicada en `transactions.rate_source`.
+
+Las alertas de tasa no tienen scheduler: se revisan cuando el usuario pide `GET /api/alerts` desde la página Alertas. El aviso queda en la misma página.
+
+El ledger es de doble entrada: cada depósito y cada transferencia generan dos asientos que suman cero por moneda. La contraparte de los depósitos es una cuenta de sistema (`sistema@monvia.local`, `users.is_system = true`), cuyo saldo puede quedar negativo (`balances.allow_negative`); no puede iniciar sesión y sus asientos no aparecen en `/api/transactions` ni en el CSV. El swap mantiene sus dos asientos (uno por moneda).
+
+`POST /api/deposit`, `/api/swap` y `/api/transfers` aceptan el header opcional `Idempotency-Key`: si se repite una clave ya usada por el mismo usuario, la API devuelve `200` con el resultado original y no vuelve a operar. El front manda una clave por operación y la reusa si se reintenta tras un corte de red.
 
 Las rutas protegidas esperan el header `Authorization: Bearer <token>`. El token vence a los 7 días.
 
@@ -148,13 +163,13 @@ La variable `CORS_ORIGIN` sigue en el `.env.example` pero el código no la lee.
 src/
   db/          conexión y script de inicialización
   middleware/  validación del token
-  routes/      auth, wallet y rates
+  routes/      auth, wallet, rates, goals, alerts y export (CSV)
   services/    lógica de cotizaciones y envío de correo
   errors.ts    errores HTTP
   index.ts     arranque del servidor
 sql/
   schema.sql   tablas
-  seed.sql     monedas iniciales
+  seed.sql     monedas iniciales y cuenta de sistema
 ```
 
 ## Deploy
